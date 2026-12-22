@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.wrangler/
+
+# Keep NES ROMs out of Git (still bundled locally into dist/ on wrangler deploy)
+public/roms/
+roms/
+*.nes
+
+.env
+.env.*
+.DS_Store
+Thumbs.db
+desktop.ini

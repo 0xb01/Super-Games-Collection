@@ -1,5 +1,20 @@
 import './styles.css'
 import { ALL_GAMES, GAME_PAGES, type GameEntry } from './catalog'
+import {
+  CONTROL_ACTIONS,
+  MAX_BINDINGS_PER_ACTION,
+  buildCodeLookup,
+  formatControlsHint,
+  formatKeyCode,
+  isRebindableCode,
+  loadBindings,
+  removeBinding,
+  resetBindings,
+  saveBindings,
+  setBinding,
+  type ControlAction,
+  type ControlBindings,
+} from './controls'
 import { NesPlayer, type NesButton } from './emulator'
 import { playClick, playHover } from './sfx'
 
@@ -23,23 +38,12 @@ const state: AppState = {
   errorMessage: null,
 }
 
-const ALIAS_KEY_TO_BTN: Readonly<Record<string, NesButton>> = {
-  KeyW: 'up',
-  KeyS: 'down',
-  KeyA: 'left',
-  KeyD: 'right',
-  KeyJ: 'b',
-  KeyK: 'a',
-  Space: 'a',
-  NumpadEnter: 'start',
-  ShiftLeft: 'select',
-  Backspace: 'select',
-}
-
-const TURBO_KEY_TO_BTN: Readonly<Record<string, NesButton>> = {
-  KeyC: 'b',
-  KeyV: 'a',
-}
+let bindings: ControlBindings = loadBindings()
+let codeLookup = buildCodeLookup(bindings)
+let controlsOpen = false
+let listeningTarget: { action: ControlAction; slotIndex: number | null } | null =
+  null
+let wasPausedBeforeControls = false
 
 const TURBO_HALF_CYCLE_MS = 20
 
@@ -51,12 +55,28 @@ const PREVENT_SCROLL_CODES = new Set([
   'Space',
 ])
 
-const heldAliasKeys = new Set<string>()
+const heldKeyToButton = new Map<string, NesButton>()
 const activeTurbos = new Map<
   string,
   { target: NesButton; isDown: boolean; lastToggle: number }
 >()
 let turboRafId: number | null = null
+
+function isButtonHeldByKeyboard(btn: NesButton): boolean {
+  for (const held of heldKeyToButton.values()) {
+    if (held === btn) return true
+  }
+  return false
+}
+
+function releaseAllKeyboardInputs(): void {
+  const buttonsToRelease = new Set(heldKeyToButton.values())
+  heldKeyToButton.clear()
+  for (const btn of buttonsToRelease) {
+    player.pressUp(btn)
+  }
+  stopAllTurbos()
+}
 
 function tickTurbos(now: number): void {
   if (activeTurbos.size === 0) {
@@ -118,8 +138,7 @@ function setPage(nextIndex: number): void {
 
 async function startGame(game: GameEntry): Promise<void> {
   playClick()
-  heldAliasKeys.clear()
-  stopAllTurbos()
+  releaseAllKeyboardInputs()
   state.mode = 'play'
   state.activeGame = game
   state.pageIndex = game.page - 1
@@ -135,7 +154,12 @@ async function startGame(game: GameEntry): Promise<void> {
     if (state.activeGame?.id === game.id && state.mode === 'play') {
       state.loading = false
       updateOverlay()
-      player.focusCanvas()
+      if (controlsOpen) {
+        wasPausedBeforeControls = false
+        player.pause()
+      } else {
+        player.focusCanvas()
+      }
     }
   } catch (err) {
     if (state.activeGame?.id === game.id && state.mode === 'play') {
@@ -157,8 +181,7 @@ function playAdjacentGame(delta: number): void {
 
 function returnToMenu(): void {
   playClick()
-  heldAliasKeys.clear()
-  stopAllTurbos()
+  releaseAllKeyboardInputs()
   player.stop()
   state.mode = 'menu'
   state.loading = false
@@ -244,7 +267,10 @@ function renderMenu(): string {
 
         <div class="nav-bar">
           <button type="button" class="btn" id="btn-prev-page">PREV</button>
-          <span class="meta">Page ${page.page} / ${GAME_PAGES.length}</span>
+          <div class="nav-center">
+            <span class="meta">Page ${page.page} / ${GAME_PAGES.length}</span>
+            <button type="button" class="btn btn-sm pc-only" id="btn-menu-controls">CONTROLS</button>
+          </div>
           <button type="button" class="btn" id="btn-next-page">NEXT</button>
         </div>
 
@@ -264,6 +290,7 @@ function renderPlayer(): string {
         <div class="player-bar">
           <span class="player-title">${escapeHtml(game.title)}</span>
           <div class="player-btns">
+            <button type="button" tabindex="-1" class="btn pc-only" id="btn-controls">CONTROLS</button>
             <button type="button" tabindex="-1" class="btn" id="btn-prev-game">PREV</button>
             <button type="button" tabindex="-1" class="btn" id="btn-next-game">NEXT</button>
             <button type="button" tabindex="-1" class="btn" id="btn-reset">RESET</button>
@@ -302,7 +329,7 @@ function renderPlayer(): string {
           </div>
         </div>
 
-        <p class="hint">Arrows / WASD: Move · Z / J: B · X / K / Space: A · C / V: Turbo B / A · Enter: Start · Shift: Select</p>
+        <p class="hint" id="controls-hint">${escapeHtml(formatControlsHint(bindings))}</p>
         <footer class="credit">Compiled with ♥ by Tito's and Tita's</footer>
       </main>
     </div>
@@ -339,10 +366,21 @@ function bindEvents(): void {
     document
       .querySelector('#btn-next-page')
       ?.addEventListener('click', () => setPage(state.pageIndex + 1))
+    document
+      .querySelector('#btn-menu-controls')
+      ?.addEventListener('pointerenter', () => playHover())
+    document
+      .querySelector('#btn-menu-controls')
+      ?.addEventListener('click', () => openControlsModal())
   } else {
     document
       .querySelector('#stage-screen')
       ?.addEventListener('pointerdown', () => player.focusCanvas())
+
+    document.querySelector('#btn-controls')?.addEventListener('click', (e) => {
+      ;(e.currentTarget as HTMLButtonElement).blur()
+      openControlsModal()
+    })
 
     document.querySelector('#btn-prev-game')?.addEventListener('click', (e) => {
       ;(e.currentTarget as HTMLButtonElement).blur()
@@ -502,28 +540,263 @@ function bindEvents(): void {
   }
 }
 
+const controlsModal = document.createElement('div')
+controlsModal.id = 'controls-modal'
+controlsModal.className = 'modal-backdrop hidden'
+controlsModal.setAttribute('role', 'dialog')
+controlsModal.setAttribute('aria-modal', 'true')
+controlsModal.setAttribute('aria-label', 'PC Controls')
+document.body.appendChild(controlsModal)
+
+controlsModal.addEventListener('click', (e) => {
+  if (e.target === controlsModal) {
+    closeControlsModal()
+  }
+})
+
+function updateHintBar(): void {
+  const hint = document.querySelector<HTMLElement>('#controls-hint')
+  if (hint) {
+    hint.textContent = formatControlsHint(bindings)
+  }
+}
+
+function applyBindings(next: ControlBindings, persist = true): void {
+  releaseAllKeyboardInputs()
+  bindings = next
+  codeLookup = buildCodeLookup(bindings)
+  if (persist) saveBindings(bindings)
+  updateHintBar()
+  if (controlsOpen) renderControlsModal()
+}
+
+function openControlsModal(): void {
+  if (controlsOpen) return
+  playClick()
+  releaseAllKeyboardInputs()
+  controlsOpen = true
+  listeningTarget = null
+  if (state.mode === 'play' && player.isRunning) {
+    wasPausedBeforeControls = player.isPaused
+    if (!wasPausedBeforeControls) player.pause()
+  } else {
+    wasPausedBeforeControls = false
+  }
+  controlsModal.classList.remove('hidden')
+  renderControlsModal()
+}
+
+function closeControlsModal(): void {
+  if (!controlsOpen) return
+  playClick()
+  controlsOpen = false
+  listeningTarget = null
+  controlsModal.classList.add('hidden')
+  controlsModal.innerHTML = ''
+  if (state.mode === 'play' && player.isRunning) {
+    if (!wasPausedBeforeControls) {
+      player.resume()
+    } else {
+      player.focusCanvas()
+    }
+  }
+}
+
+function renderControlsModal(): void {
+  const rowsHtml = CONTROL_ACTIONS.map(({ action, label }) => {
+    const codes = bindings[action]
+    const chipsHtml = codes
+      .map((code, idx) => {
+        const isListening =
+          listeningTarget?.action === action &&
+          listeningTarget.slotIndex === idx
+        const keyLabel = isListening ? 'Press key...' : formatKeyCode(code)
+        return `
+          <span class="key-chip-wrap">
+            <button
+              type="button"
+              class="key-chip ${isListening ? 'listening' : ''}"
+              data-rebind-action="${action}"
+              data-rebind-slot="${idx}"
+            >${escapeHtml(keyLabel)}</button>
+            <button
+              type="button"
+              class="key-remove"
+              data-remove-action="${action}"
+              data-remove-slot="${idx}"
+              title="Unbind ${escapeHtml(formatKeyCode(code))}"
+              aria-label="Unbind ${escapeHtml(label)} ${escapeHtml(formatKeyCode(code))}"
+            >×</button>
+          </span>
+        `
+      })
+      .join('')
+
+    const isAdding =
+      listeningTarget?.action === action && listeningTarget.slotIndex === null
+    const addHtml =
+      codes.length < MAX_BINDINGS_PER_ACTION
+        ? isAdding
+          ? `<button type="button" class="key-chip listening" data-rebind-action="${action}" data-rebind-slot="add">Press key...</button>`
+          : `<button type="button" class="key-add" data-rebind-action="${action}" data-rebind-slot="add" title="Add alternate key" aria-label="Add alternate key for ${escapeHtml(label)}">+</button>`
+        : ''
+
+    return `
+      <div class="control-row">
+        <span class="control-label">${escapeHtml(label)}</span>
+        <div class="control-keys">
+          ${chipsHtml}
+          ${addHtml}
+        </div>
+      </div>
+    `
+  }).join('')
+
+  const statusText = listeningTarget
+    ? 'Press any key to bind · Esc to cancel'
+    : 'Click a key to remap · Saved for this session'
+
+  controlsModal.innerHTML = `
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title">PC Controls</h2>
+          <p class="modal-sub">${statusText}</p>
+        </div>
+        <button type="button" class="modal-close" id="btn-controls-close" aria-label="Close">×</button>
+      </div>
+      <div class="controls-list">
+        ${rowsHtml}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="btn-controls-reset">RESET DEFAULTS</button>
+        <button type="button" class="btn btn-primary" id="btn-controls-done">DONE</button>
+      </div>
+    </div>
+  `
+
+  controlsModal
+    .querySelector('#btn-controls-close')
+    ?.addEventListener('click', closeControlsModal)
+  controlsModal
+    .querySelector('#btn-controls-done')
+    ?.addEventListener('click', closeControlsModal)
+  controlsModal
+    .querySelector('#btn-controls-reset')
+    ?.addEventListener('click', () => {
+      playClick()
+      listeningTarget = null
+      applyBindings(resetBindings(), false)
+    })
+
+  controlsModal
+    .querySelectorAll<HTMLButtonElement>('[data-rebind-action]')
+    .forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.rebindAction as ControlAction
+        const slotAttr = btn.dataset.rebindSlot
+        const slotIndex = slotAttr === 'add' ? null : Number(slotAttr)
+        playClick()
+        if (
+          listeningTarget?.action === action &&
+          listeningTarget.slotIndex === slotIndex
+        ) {
+          listeningTarget = null
+        } else {
+          listeningTarget = { action, slotIndex }
+        }
+        renderControlsModal()
+      })
+    })
+
+  controlsModal
+    .querySelectorAll<HTMLButtonElement>('[data-remove-action]')
+    .forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.removeAction as ControlAction
+        const slotIndex = Number(btn.dataset.removeSlot)
+        playClick()
+        listeningTarget = null
+        applyBindings(removeBinding(bindings, action, slotIndex), true)
+      })
+    })
+}
+
 window.addEventListener(
   'keydown',
   (e) => {
-    if (state.mode === 'play') {
-      if (PREVENT_SCROLL_CODES.has(e.code)) e.preventDefault()
-
-      if (document.activeElement instanceof HTMLButtonElement) {
-        player.focusCanvas()
-      }
-
-      const aliasBtn = ALIAS_KEY_TO_BTN[e.code]
-      if (aliasBtn && !heldAliasKeys.has(e.code)) {
+    if (controlsOpen) {
+      e.stopPropagation()
+      if (listeningTarget) {
         e.preventDefault()
-        heldAliasKeys.add(e.code)
-        player.pressDown(aliasBtn)
+        if (e.code === 'Escape') {
+          listeningTarget = null
+          renderControlsModal()
+          return
+        }
+        if (isRebindableCode(e.code)) {
+          playClick()
+          const next = setBinding(
+            bindings,
+            listeningTarget.action,
+            listeningTarget.slotIndex,
+            e.code
+          )
+          listeningTarget = null
+          applyBindings(next, true)
+        }
+        return
+      }
+      if (e.code === 'Escape') {
+        e.preventDefault()
+        closeControlsModal()
+      }
+      return
+    }
+
+    if (state.mode === 'play') {
+      const isCtrlCode =
+        e.code === 'ControlLeft' || e.code === 'ControlRight'
+      const isAltCode = e.code === 'AltLeft' || e.code === 'AltRight'
+      const ctrlIsBoundHeld =
+        heldKeyToButton.has('ControlLeft') ||
+        heldKeyToButton.has('ControlRight') ||
+        activeTurbos.has('key-ControlLeft') ||
+        activeTurbos.has('key-ControlRight')
+      const altIsBoundHeld =
+        heldKeyToButton.has('AltLeft') ||
+        heldKeyToButton.has('AltRight') ||
+        activeTurbos.has('key-AltLeft') ||
+        activeTurbos.has('key-AltRight')
+      const meta = codeLookup.get(e.code)
+      const isBrowserShortcut =
+        e.metaKey ||
+        (e.ctrlKey && !isCtrlCode && !(ctrlIsBoundHeld && meta)) ||
+        (e.altKey && !isAltCode && !(altIsBoundHeld && meta))
+      if (isBrowserShortcut) return
+
+      // Prevent raw physical keys from bypassing custom bindings into RetroArch
+      e.stopPropagation()
+
+      if (!meta) {
+        if (PREVENT_SCROLL_CODES.has(e.code)) e.preventDefault()
         return
       }
 
-      const turboBtn = TURBO_KEY_TO_BTN[e.code]
-      if (turboBtn) {
-        e.preventDefault()
-        startTurbo(`key-${e.code}`, turboBtn)
+      e.preventDefault()
+      if (document.activeElement instanceof HTMLButtonElement) {
+        player.focusCanvas()
+      }
+      if (e.repeat) return
+
+      if (meta.turbo) {
+        startTurbo(`key-${e.code}`, meta.button)
+      } else if (!heldKeyToButton.has(e.code)) {
+        const alreadyHeld = isButtonHeldByKeyboard(meta.button)
+        heldKeyToButton.set(e.code, meta.button)
+        if (!alreadyHeld) {
+          player.pressDown(meta.button)
+        }
       }
       return
     }
@@ -542,28 +815,29 @@ window.addEventListener(
 window.addEventListener(
   'keyup',
   (e) => {
-    if (state.mode !== 'play') return
-    const aliasBtn = ALIAS_KEY_TO_BTN[e.code]
-    if (aliasBtn && heldAliasKeys.has(e.code)) {
-      heldAliasKeys.delete(e.code)
-      player.pressUp(aliasBtn)
+    if (controlsOpen) {
+      e.stopPropagation()
       return
     }
-    if (TURBO_KEY_TO_BTN[e.code]) {
-      stopTurbo(`key-${e.code}`)
+    if (state.mode !== 'play') return
+    e.stopPropagation()
+
+    const heldBtn = heldKeyToButton.get(e.code)
+    if (heldBtn) {
+      heldKeyToButton.delete(e.code)
+      if (!isButtonHeldByKeyboard(heldBtn)) {
+        player.pressUp(heldBtn)
+      }
+      return
     }
+    stopTurbo(`key-${e.code}`)
   },
   true
 )
 
 window.addEventListener('blur', () => {
   if (state.mode !== 'play') return
-  for (const code of heldAliasKeys) {
-    const btn = ALIAS_KEY_TO_BTN[code]
-    if (btn) player.pressUp(btn)
-  }
-  heldAliasKeys.clear()
-  stopAllTurbos()
+  releaseAllKeyboardInputs()
 })
 
 render()

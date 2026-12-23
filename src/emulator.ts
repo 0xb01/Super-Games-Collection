@@ -86,6 +86,7 @@ export class NesPlayer {
         input_player1_down: 'down',
         input_player1_left: 'left',
         input_player1_right: 'right',
+        input_menu_toggle: 'nul',
         audio_mute_enable: this.muted,
       },
     })
@@ -129,6 +130,19 @@ export class NesPlayer {
       this.instance.resume()
       this.paused = false
     }
+    this.focusCanvas()
+  }
+
+  pause(): void {
+    if (!this.instance || this.paused) return
+    this.instance.pause()
+    this.paused = true
+  }
+
+  resume(): void {
+    if (!this.instance || !this.paused) return
+    this.instance.resume()
+    this.paused = false
     this.focusCanvas()
   }
 

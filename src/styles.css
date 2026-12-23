@@ -118,6 +118,27 @@ button {
   gap: 12px;
 }
 
+.nav-center {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.btn-primary {
+  background: #e5e5e5;
+  color: #141414;
+  border-color: #e5e5e5;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+
 .meta {
   font-size: 0.84rem;
   color: #8a8a8a;
@@ -209,6 +230,186 @@ button {
   letter-spacing: 0.03em;
   user-select: none;
   margin-top: 2px;
+}
+
+/* PC CONTROLS MODAL */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.74);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-backdrop.hidden {
+  display: none;
+}
+
+.modal-card {
+  width: min(100%, 440px);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #1a1a1a;
+  border: 1px solid #323232;
+  border-radius: 8px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+.modal-sub {
+  font-size: 0.78rem;
+  color: #8a8a8a;
+  margin-top: 2px;
+}
+
+.modal-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  font-size: 1.2rem;
+  line-height: 1;
+  color: #999;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-close:hover {
+  background: #2a2a2a;
+  color: #f0f0f0;
+}
+
+.controls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: #141414;
+  border: 1px solid #262626;
+}
+
+.control-label {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #dcdcdc;
+  min-width: 68px;
+}
+
+.control-keys {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.key-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  background: #242424;
+  border: 1px solid #383838;
+  overflow: hidden;
+}
+
+.key-chip {
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #e5e5e5;
+  min-width: 32px;
+  text-align: center;
+}
+
+.key-chip:hover {
+  background: #303030;
+}
+
+.key-chip.listening {
+  background: #e5e5e5;
+  color: #141414;
+  border-radius: 4px;
+  animation: pulse-bind 1s ease-in-out infinite;
+}
+
+@keyframes pulse-bind {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.key-remove {
+  padding: 4px 6px;
+  font-size: 0.82rem;
+  color: #888;
+  border-left: 1px solid #323232;
+}
+
+.key-remove:hover {
+  background: #3a2323;
+  color: #f5b5b5;
+}
+
+.key-add {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  background: #1f1f1f;
+  border: 1px dashed #3a3a3a;
+  color: #8a8a8a;
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.key-add:hover {
+  background: #2b2b2b;
+  color: #e5e5e5;
+  border-color: #555;
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .pc-only {
+    display: none;
+  }
 }
 
 /* TOUCH CONTROLS (shown on mobile / touch devices only) */

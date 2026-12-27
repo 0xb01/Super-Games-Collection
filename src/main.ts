@@ -280,15 +280,16 @@ function renderMenu(): string {
   return `
     <div class="wrap">
       <main class="stage">
+        <div class="menu-bar">
+          <button type="button" class="btn btn-sm" id="btn-play-offline"${shouldHideOfflineButton() ? ' hidden' : ''}>${escapeHtml(getOfflineButtonLabel())}</button>
+          <button type="button" class="btn btn-sm pc-only" id="btn-menu-controls">CONTROLS</button>
+        </div>
+
         ${content}
 
         <div class="nav-bar">
           <button type="button" class="btn" id="btn-prev-page">PREV</button>
-          <div class="nav-center">
-            <span class="meta">Page ${page.page} / ${GAME_PAGES.length}</span>
-            <button type="button" class="btn btn-sm" id="btn-play-offline"${shouldHideOfflineButton() ? ' hidden' : ''}>${escapeHtml(getOfflineButtonLabel())}</button>
-            <button type="button" class="btn btn-sm pc-only" id="btn-menu-controls">CONTROLS</button>
-          </div>
+          <span class="meta">Page ${page.page} / ${GAME_PAGES.length}</span>
           <button type="button" class="btn" id="btn-next-page">NEXT</button>
         </div>
 

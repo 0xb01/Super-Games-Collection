@@ -111,17 +111,18 @@ button {
   color: #ffffff;
 }
 
+.menu-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .nav-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.nav-center {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 .btn-sm {
@@ -489,6 +490,14 @@ button {
   .pc-only {
     display: none;
   }
+
+  .menu-bar:has(#btn-play-offline[hidden]) {
+    display: none;
+  }
+
+  .stage:has(.menu-bar > #btn-play-offline[hidden]) {
+    --menu-chrome: 54px;
+  }
 }
 
 /* TOUCH CONTROLS (shown on mobile / touch devices only) */
@@ -644,14 +653,13 @@ button {
     font-size: 0.88rem;
   }
 
-  .nav-bar {
-    gap: 8px;
-  }
-
-  .nav-center {
+  .menu-bar {
     gap: 6px;
     flex-wrap: wrap;
-    justify-content: center;
+  }
+
+  .nav-bar {
+    gap: 8px;
   }
 
   .btn {
@@ -686,16 +694,21 @@ button {
     gap: 6px;
   }
 
+  .stage:has(.menu-bar) {
+    --menu-chrome: 88px;
+  }
+
   .photo-box {
     width: auto;
-    height: calc(100dvh - 54px);
-    max-height: calc(100dvh - 54px);
+    height: calc(100dvh - var(--menu-chrome, 54px));
+    max-height: calc(100dvh - var(--menu-chrome, 54px));
     max-width: 100%;
     margin: 0 auto;
   }
 
+  .menu-bar,
   .nav-bar {
-    width: min(100%, calc((100dvh - 54px) * 4 / 3));
+    width: min(100%, calc((100dvh - var(--menu-chrome, 54px)) * 4 / 3));
     margin: 0 auto;
   }
 

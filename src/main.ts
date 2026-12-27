@@ -280,11 +280,6 @@ function renderMenu(): string {
   return `
     <div class="wrap">
       <main class="stage">
-        <div class="menu-bar">
-          <button type="button" class="btn btn-sm" id="btn-play-offline"${shouldHideOfflineButton() ? ' hidden' : ''}>${escapeHtml(getOfflineButtonLabel())}</button>
-          <button type="button" class="btn btn-sm pc-only" id="btn-menu-controls">CONTROLS</button>
-        </div>
-
         ${content}
 
         <div class="nav-bar">
@@ -293,7 +288,14 @@ function renderMenu(): string {
           <button type="button" class="btn" id="btn-next-page">NEXT</button>
         </div>
 
-        ${renderCredit()}
+        <div class="menu-footer">
+          <div class="menu-links">
+            <button type="button" class="menu-link" id="btn-play-offline"${shouldHideOfflineButton() ? ' hidden' : ''}>${escapeHtml(getOfflineButtonLabel())}</button>
+            <span class="menu-link-sep pc-only" aria-hidden="true">/</span>
+            <button type="button" class="menu-link pc-only" id="btn-menu-controls">CONTROLS</button>
+          </div>
+          ${renderCredit()}
+        </div>
       </main>
     </div>
   `

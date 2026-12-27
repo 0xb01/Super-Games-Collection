@@ -16,6 +16,13 @@ import {
   type ControlBindings,
 } from './controls'
 import { NesPlayer, type NesButton } from './emulator'
+import {
+  getOfflineState,
+  initOffline,
+  retryOfflineCache,
+  subscribeOffline,
+  triggerPlayOffline,
+} from './offline'
 import { playClick, playHover } from './sfx'
 
 type AppMode = 'menu' | 'play'
@@ -41,6 +48,7 @@ const state: AppState = {
 let bindings: ControlBindings = loadBindings()
 let codeLookup = buildCodeLookup(bindings)
 let controlsOpen = false
+let offlineModalOpen = false
 let listeningTarget: { action: ControlAction; slotIndex: number | null } | null =
   null
 let wasPausedBeforeControls = false
@@ -218,6 +226,15 @@ function updateOverlay(): void {
   }
 }
 
+function renderCredit(): string {
+  return `
+    <footer class="credit">
+      <span>Compiled with ♥ by Tito's and Tita's</span>
+      <span class="credit-version">v${escapeHtml(__APP_VERSION__)} · ${escapeHtml(__GIT_COMMIT__)}</span>
+    </footer>
+  `
+}
+
 function renderMenu(): string {
   const page = GAME_PAGES[state.pageIndex]
 
@@ -269,12 +286,13 @@ function renderMenu(): string {
           <button type="button" class="btn" id="btn-prev-page">PREV</button>
           <div class="nav-center">
             <span class="meta">Page ${page.page} / ${GAME_PAGES.length}</span>
+            <button type="button" class="btn btn-sm" id="btn-play-offline"${shouldHideOfflineButton() ? ' hidden' : ''}>${escapeHtml(getOfflineButtonLabel())}</button>
             <button type="button" class="btn btn-sm pc-only" id="btn-menu-controls">CONTROLS</button>
           </div>
           <button type="button" class="btn" id="btn-next-page">NEXT</button>
         </div>
 
-        <footer class="credit">Compiled with ♥ by Tito's and Tita's</footer>
+        ${renderCredit()}
       </main>
     </div>
   `
@@ -330,7 +348,7 @@ function renderPlayer(): string {
         </div>
 
         <p class="hint" id="controls-hint">${escapeHtml(formatControlsHint(bindings))}</p>
-        <footer class="credit">Compiled with ♥ by Tito's and Tita's</footer>
+        ${renderCredit()}
       </main>
     </div>
   `
@@ -340,6 +358,7 @@ function render(): void {
   appRoot!.innerHTML = state.mode === 'menu' ? renderMenu() : renderPlayer()
   bindEvents()
   if (state.mode === 'play') updateOverlay()
+  else updateOfflineButton()
 }
 
 function bindEvents(): void {
@@ -372,6 +391,12 @@ function bindEvents(): void {
     document
       .querySelector('#btn-menu-controls')
       ?.addEventListener('click', () => openControlsModal())
+    document
+      .querySelector('#btn-play-offline')
+      ?.addEventListener('pointerenter', () => playHover())
+    document
+      .querySelector('#btn-play-offline')
+      ?.addEventListener('click', () => handlePlayOfflineClick())
   } else {
     document
       .querySelector('#stage-screen')
@@ -554,6 +579,176 @@ controlsModal.addEventListener('click', (e) => {
   }
 })
 
+const offlineModal = document.createElement('div')
+offlineModal.id = 'offline-modal'
+offlineModal.className = 'modal-backdrop hidden'
+offlineModal.setAttribute('role', 'dialog')
+offlineModal.setAttribute('aria-modal', 'true')
+offlineModal.setAttribute('aria-label', 'Play Offline')
+document.body.appendChild(offlineModal)
+
+offlineModal.addEventListener('click', (e) => {
+  if (e.target === offlineModal) {
+    closeOfflineModal()
+  }
+})
+
+function shouldHideOfflineButton(): boolean {
+  const off = getOfflineState()
+  return off.installed && (!off.checked || off.status === 'ready')
+}
+
+function getOfflineButtonLabel(): string {
+  const off = getOfflineState()
+  if (!off.supported) return 'PLAY OFFLINE'
+  if (off.status === 'caching') {
+    const pct = off.total > 0 ? Math.round((off.done / off.total) * 100) : 0
+    return `SAVING ${pct}%`
+  }
+  if (off.status === 'ready') {
+    return off.canInstall ? 'ADD SHORTCUT' : 'OFFLINE READY ✓'
+  }
+  if (off.status === 'error') return 'RETRY OFFLINE'
+  return 'PLAY OFFLINE'
+}
+
+function updateOfflineButton(): void {
+  const btn = document.querySelector<HTMLButtonElement>('#btn-play-offline')
+  if (!btn) return
+  const off = getOfflineState()
+  btn.hidden = shouldHideOfflineButton()
+  btn.textContent = getOfflineButtonLabel()
+  btn.classList.toggle('btn-offline-ready', off.status === 'ready' && !off.canInstall)
+  btn.disabled = off.status === 'caching' && !off.canInstall
+}
+
+function openOfflineModal(): void {
+  offlineModalOpen = true
+  offlineModal.classList.remove('hidden')
+  renderOfflineModal()
+}
+
+function closeOfflineModal(): void {
+  if (!offlineModalOpen) return
+  playClick()
+  offlineModalOpen = false
+  offlineModal.classList.add('hidden')
+  offlineModal.innerHTML = ''
+}
+
+function handlePlayOfflineClick(): void {
+  playClick()
+  const off = getOfflineState()
+  if (!off.supported) {
+    openOfflineModal()
+    return
+  }
+  const { showShortcutGuide } = triggerPlayOffline()
+  updateOfflineButton()
+  if (showShortcutGuide || off.status === 'error') {
+    openOfflineModal()
+  }
+}
+
+function renderOfflineModal(): void {
+  if (!offlineModalOpen) return
+  const off = getOfflineState()
+  const pct = off.total > 0 ? Math.round((off.done / off.total) * 100) : 0
+
+  let cacheHtml = ''
+  if (!off.supported) {
+    cacheHtml = `<p class="offline-note">Offline caching requires HTTPS or localhost in a modern browser.</p>`
+  } else if (off.status === 'caching') {
+    cacheHtml = `
+      <div class="offline-progress">
+        <div class="offline-progress-row">
+          <span>Downloading games &amp; emulator...</span>
+          <span>${off.done} / ${off.total} (${pct}%)</span>
+        </div>
+        <div class="offline-bar"><div class="offline-bar-fill" style="width:${pct}%"></div></div>
+      </div>
+    `
+  } else if (off.status === 'ready') {
+    cacheHtml = `
+      <div class="offline-progress">
+        <div class="offline-progress-row">
+          <span>All ${ALL_GAMES.length} games &amp; emulator cached ✓</span>
+          <span>100%</span>
+        </div>
+        <div class="offline-bar"><div class="offline-bar-fill" style="width:100%"></div></div>
+      </div>
+    `
+  } else if (off.status === 'error') {
+    cacheHtml = `
+      <div class="offline-progress">
+        <p class="offline-error">${escapeHtml(off.errorMessage ?? 'Download interrupted.')}</p>
+        <button type="button" class="btn btn-sm" id="btn-offline-retry">RETRY DOWNLOAD</button>
+      </div>
+    `
+  }
+
+  let shortcutHtml = ''
+  if (off.installed) {
+    shortcutHtml = `<p class="offline-note">Shortcut installed. Launch anytime from your home screen — even without internet.</p>`
+  } else if (off.isIos) {
+    shortcutHtml = `
+      <div class="offline-steps">
+        <p class="offline-steps-title">Save Home Screen Shortcut (iPhone / iPad)</p>
+        <ol>
+          <li>Tap the <strong>Share</strong> button in Safari's toolbar.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+        </ol>
+      </div>
+    `
+  } else {
+    shortcutHtml = `
+      <div class="offline-steps">
+        <p class="offline-steps-title">Save Home Screen Shortcut</p>
+        <ol>
+          <li>Open your browser menu (<strong>⋮</strong> or <strong>⋯</strong>).</li>
+          <li>Tap <strong>Add to Home screen</strong> or <strong>Install app</strong>.</li>
+        </ol>
+      </div>
+    `
+  }
+
+  offlineModal.innerHTML = `
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title">Play Offline</h2>
+          <p class="modal-sub">All ${ALL_GAMES.length} games work without internet once saved</p>
+        </div>
+        <button type="button" class="modal-close" id="btn-offline-close" aria-label="Close">×</button>
+      </div>
+      ${cacheHtml}
+      ${shortcutHtml}
+      <div class="modal-footer">
+        <span></span>
+        <button type="button" class="btn btn-primary" id="btn-offline-done">DONE</button>
+      </div>
+    </div>
+  `
+
+  offlineModal
+    .querySelector('#btn-offline-close')
+    ?.addEventListener('click', closeOfflineModal)
+  offlineModal
+    .querySelector('#btn-offline-done')
+    ?.addEventListener('click', closeOfflineModal)
+  offlineModal
+    .querySelector('#btn-offline-retry')
+    ?.addEventListener('click', () => {
+      playClick()
+      retryOfflineCache()
+    })
+}
+
+subscribeOffline(() => {
+  updateOfflineButton()
+  if (offlineModalOpen) renderOfflineModal()
+})
+
 function updateHintBar(): void {
   const hint = document.querySelector<HTMLElement>('#controls-hint')
   if (hint) {
@@ -725,6 +920,14 @@ function renderControlsModal(): void {
 window.addEventListener(
   'keydown',
   (e) => {
+    if (offlineModalOpen) {
+      e.stopPropagation()
+      if (e.code === 'Escape') {
+        e.preventDefault()
+        closeOfflineModal()
+      }
+      return
+    }
     if (controlsOpen) {
       e.stopPropagation()
       if (listeningTarget) {
@@ -840,4 +1043,5 @@ window.addEventListener('blur', () => {
   releaseAllKeyboardInputs()
 })
 
+initOffline()
 render()

@@ -69,7 +69,11 @@ export class NesPlayer {
     host.appendChild(canvas)
 
     const nostalgist = await Nostalgist.launch({
-      core: 'fceumm',
+      core: {
+        name: 'fceumm',
+        js: new URL('./cores/fceumm_libretro.js', window.location.href),
+        wasm: new URL('./cores/fceumm_libretro.wasm', window.location.href),
+      },
       element: canvas,
       respondToGlobalEvents: true,
       rom: {
